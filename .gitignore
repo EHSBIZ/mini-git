@@ -1,0 +1,4 @@
+﻿minigit.exe
+*.o
+*.obj
+.minigit/
