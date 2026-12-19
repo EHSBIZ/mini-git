@@ -3,5 +3,18 @@ project(MiniGit)
 
 set(CMAKE_CXX_STANDARD 20)
 
-add_executable(MiniGit main.cpp
-        FileMetaData.cpp)
+# باعث می‌شود فایل‌های داخل پوشه tests هم بتوانند هدرهای ریشه را مستقیم include کنند
+include_directories(${CMAKE_SOURCE_DIR})
+
+add_executable(MiniGit
+        main.cpp
+        FileMetaData.cpp
+        FileSystemUtils.cpp
+)
+
+# for testing
+add_executable(test_fs
+        tests/test_fs.cpp
+        FileMetaData.cpp
+        FileSystemUtils.cpp
+)
