@@ -10,6 +10,7 @@ add_executable(MiniGit
         main.cpp
         FileMetaData.cpp
         FileSystemUtils.cpp
+        Queue.cpp
 )
 
 # for testing
@@ -17,4 +18,10 @@ add_executable(test_fs
         tests/test_fs.cpp
         FileMetaData.cpp
         FileSystemUtils.cpp
+)
+
+add_executable(test_queue
+        tests/test_queue.cpp
+        FileMetaData.cpp
+        Queue.cpp
 )
