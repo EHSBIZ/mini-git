@@ -1,10 +1,13 @@
-
-# CLion
+# IDEs
 .idea/
+.vscode/
 
 # CMake build directories
 cmake-build-*/
 build/
+
+# MiniGit local test repos
+.minigit/
 
 # Compiled files
 *.exe
