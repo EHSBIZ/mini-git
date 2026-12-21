@@ -13,6 +13,24 @@
 
 using namespace std;
 
+
+struct BranchData {
+    string name;
+    int headCommitId;
+
+    BranchData() {
+        name = "";
+        headCommitId = -1;
+    }
+
+    BranchData(const string& branchName, int commitId) {
+        name = branchName;
+        headCommitId = commitId;
+    }
+};
+
+
+
 class Storage {
 
     string repoDir; // (.minigit)
@@ -50,6 +68,15 @@ class Storage {
     // saving and loading -head- and -nextId-
     bool saveHead(const string& currentBranch, bool isDetached, int headCommitId, int nextId) const;
     bool loadHead(string& currentBranch, bool& isDetached, int& headCommitId, int& nextId) const;
+
+
+    // saving and loading Branch Lists
+    bool saveBranches(const Stack<BranchData>& branches, const string& fileName = "branches.txt") const;
+    bool loadBranches(Stack<BranchData>& branches, const string& fileName = "branches.txt") const;
+
+    // check commit if exists and deleting
+    bool commitExists(int commitId) const;
+    bool deleteCommit(int commitId) const;
 
 };
 

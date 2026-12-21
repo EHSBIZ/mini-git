@@ -146,6 +146,34 @@ int main() {
     check(storage.loadCommitNode(999, missingNode, missingFiles) == false,
           "Loading non-existent commit returns false");
 
+      // 8. تست ذخیره و بازیابی لیست شاخه‌ها
+      Stack<BranchData> branches;
+      branches.push(BranchData("master", 10));
+      branches.push(BranchData("dev", 5));
+      branches.push(BranchData("feature ui", -1)); // شاخه با فاصله و بدون کامیت
+
+      check(storage.saveBranches(branches) == true, "saveBranches succeeded");
+
+      Stack<BranchData> loadedBranches;
+      check(storage.loadBranches(loadedBranches) == true, "loadBranches succeeded");
+      check(loadedBranches.size() == 3, "Loaded branches count is 3");
+      check(loadedBranches.top().name == "feature ui" && loadedBranches.top().headCommitId == -1,
+            "Top branch preserved accurately");
+      loadedBranches.pop();
+      check(loadedBranches.top().name == "dev" && loadedBranches.top().headCommitId == 5,
+            "Second branch preserved accurately");
+      loadedBranches.pop();
+      check(loadedBranches.top().name == "master" && loadedBranches.top().headCommitId == 10,
+            "Bottom branch preserved accurately");
+
+      // 9. تست commitExists و deleteCommit روی کامیت شماره 10
+      check(storage.commitExists(10) == true, "commitExists returns true for saved commit 10");
+      check(storage.commitExists(999) == false, "commitExists returns false for missing commit");
+
+      check(storage.deleteCommit(10) == true, "deleteCommit removes commit 10");
+      check(storage.commitExists(10) == false, "commit 10 no longer exists after deleteCommit");
+      check(filesystem::exists(testEnv + "/.minigit/objects/10") == false,
+            "Commit 10 objects directory removed");
     // پاکسازی پوشه موقت تست
     filesystem::remove_all(testEnv);
 

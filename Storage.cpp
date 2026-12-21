@@ -317,3 +317,80 @@ bool Storage::loadHead(string& currentBranch, bool& isDetached, int& headCommitI
     isDetached = (detachedInt == 1);
     return true;
 }
+
+// ==========================================
+// saving and loading Branches
+// ==========================================
+
+bool Storage::saveBranches(const Stack<BranchData>& branches, const string& fileName) const {
+    createDirectory(repoDir);
+    ofstream out(repoDir + "/" + fileName);
+    if (!out.is_open()) {
+        return false;
+    }
+
+    // reversing -copy- to be in correct order in file
+    Stack<BranchData> copy = branches;
+    Stack<BranchData> reversed;
+    while (!copy.isEmpty()) {
+        reversed.push(copy.top());
+        copy.pop();
+    }
+
+    out << reversed.size() << "\n";
+    while (!reversed.isEmpty()) {
+        BranchData b = reversed.top();
+        out << b.name << "\n";
+        out << b.headCommitId << "\n";
+        reversed.pop();
+    }
+
+    return true;
+}
+
+bool Storage::loadBranches(Stack<BranchData>& branches, const string& fileName) const {
+    branches.clear();
+    ifstream in(repoDir + "/" + fileName);
+    if (!in.is_open()) {
+        return false;
+    }
+
+    int count;
+    if (!(in >> count)) {
+        return false;
+    }
+    in.ignore();
+
+    for (int i = 0; i < count; i++) {
+        string name;
+        int headId;
+
+        getline(in, name);
+        in >> headId;
+        in.ignore();
+
+        branches.push(BranchData(name, headId));
+    }
+
+    return true;
+}
+
+// ==========================================
+// check for commits and deleting it
+// ==========================================
+
+bool Storage::commitExists(int commitId) const {
+    string filePath = repoDir + "/commits/commit_" + to_string(commitId) + ".txt";
+    ifstream in(filePath);
+    return in.is_open();
+}
+
+bool Storage::deleteCommit(int commitId) const {
+    string commitFile = repoDir + "/commits/commit_" + to_string(commitId) + ".txt";
+    string objDir = repoDir + "/objects/" + to_string(commitId);
+
+    bool removedFile = deleteFile(commitFile);
+    filesystem::remove_all(objDir); // Deleting the folder containing the files from that commit
+
+    return removedFile;
+}
