@@ -1,0 +1,5 @@
+﻿minigit.exe
+*.o
+*.obj
+.minigit/
+.vscode/
