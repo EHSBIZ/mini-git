@@ -9,7 +9,7 @@
 #include "Stack.h"
 #include <string>
 #include <fstream>
-#include <Types.h>
+#include "Types.hpp"
 
 using namespace std;
 
