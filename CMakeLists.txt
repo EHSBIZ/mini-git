@@ -12,6 +12,8 @@ add_executable(MiniGit
         FileSystemUtils.cpp
         Queue.cpp
         Stack.h
+        Storage.cpp
+        Types.h
 )
 
 # for testing
@@ -31,4 +33,12 @@ add_executable(test_stack
         tests/test_stack.cpp
         FileMetaData.cpp
         Queue.cpp
+)
+
+add_executable(test_storage
+        tests/test_storage.cpp
+        FileMetaData.cpp
+        FileSystemUtils.cpp
+        Queue.cpp
+        Storage.cpp
 )

@@ -22,4 +22,16 @@ using namespace std;
 
     // getting a file by its name
      FileMeta getFileMeta(const string& path);
+
+
+    bool createDirectory(const string& path);
+
+    bool copyFile(const string& srcPath, const string& destPath);
+
+    bool deleteFile(const string& path);
+
+    string generateUniqueId();
+
+
+
 #endif //MINIGIT_FILESYSTEMUTILS_H
