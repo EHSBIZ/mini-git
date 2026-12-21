@@ -1,5 +1,18 @@
-﻿minigit.exe
+# IDEs
+.idea/
+.vscode/
+
+# CMake build directories
+cmake-build-*/
+build/
+
+# MiniGit local test repos
+.minigit/
+
+# Compiled files
+*.exe
 *.o
 *.obj
-.minigit/
-.vscode/
+*.dll
+*.so
+*.a
