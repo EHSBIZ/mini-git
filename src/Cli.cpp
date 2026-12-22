@@ -1,19 +1,81 @@
 #include "../include/Cli.hpp"
+#include "../include/FileSystemUtils.h"
 #include <iostream>
 #include <filesystem>
-using namespace std;
+#include <ctime>
 
+using namespace std;
 namespace fs = filesystem;
 
 bool Cli::repoExists() const {
-    return fs::exists(".minigit") && fs::is_directory(".minigit");
+    return ::repoExists();
 }
 
 void Cli::printUsage() const {
     cout << "Usage:\n"
-              << "  minigit init\n"
-              << "  minigit add <filename>\n"
-              << "  minigit status\n";
+         << "  minigit init\n"
+         << "  minigit add <filename>\n"
+         << "  minigit status\n"
+         << "  minigit commit <message>\n"
+         << "  minigit branch [name]\n"
+         << "  minigit checkout <branch|id>\n"
+         << "  minigit undo\n"
+         << "  minigit stash [push|pop]\n"
+         << "  minigit gc\n";
+}
+
+void Cli::loadState() {
+    ignoreManager.loadFromFile(".minigitignore");
+    storage.loadQueue(stagingQueue, "staging.txt");
+    storage.loadStringStack(undoStack, "undo.txt");
+    storage.loadQueueStack(stashStack, "stash.txt");
+
+    string branch = "master";
+    bool detached = false;
+    int headId = -1;
+    int nextId = 1;
+
+    if (storage.loadHead(branch, detached, headId, nextId)) {
+        Stack<BranchData> branches;
+
+        if (storage.loadBranches(branches, "branches.txt")) {
+            while (!branches.isEmpty()) {
+                BranchData b = branches.top();
+                branches.pop();
+
+                if (!b.name.empty()) {
+                    commitList.createBranch(b.name);
+                }
+            }
+        }
+
+        commitList.checkoutBranch(branch);
+
+        if (detached && headId > 0) 
+            commitList.checkoutCommit(headId);
+    }
+}
+
+void Cli::saveState() const {
+    storage.saveQueue(stagingQueue, "staging.txt");
+    storage.saveStringStack(undoStack, "undo.txt");
+    storage.saveQueueStack(stashStack, "stash.txt");
+
+    CommitNode* head = commitList.getHeadCommit();
+    int headId = (head != nullptr) ? head->id : -1;
+    int nextId = (head != nullptr) ? (head->id + 1) : 1;
+
+    Stack<BranchData> branches;
+    BranchNode* cur = commitList.getBranchesHead();
+
+    while (cur != nullptr) {
+        int bHeadId = (cur->head != nullptr) ? cur->head->id : -1;
+        branches.push(BranchData(cur->name, bHeadId));
+        cur = cur->next;
+    }
+
+    storage.saveBranches(branches, "branches.txt");
+    storage.saveHead(commitList.getCurrentBranch(), commitList.getIsDetached(), headId, nextId);
 }
 
 int Cli::handleInit() {
@@ -22,13 +84,12 @@ int Cli::handleInit() {
         return 0;
     }
 
-    error_code ec;
-    if (!fs::create_directory(".minigit", ec)) {
-        cerr << "Error: Failed to create .minigit directory (" << ec.message() << ").\n";
+    if (!createRepo() || !storage.initStorage()) {
+        cerr << "Error: Failed to initialize .minigit repository.\n";
         return 1;
     }
 
-    fs::create_directories(".minigit/objects", ec);
+    saveState();
     cout << "Initialized empty Mini-Git repository in .minigit/\n";
     return 0;
 }
@@ -39,17 +100,171 @@ int Cli::handleAdd(const string& filename) {
         return 1;
     }
 
-    if (!fs::exists(filename) || fs::is_directory(filename)) {
+    if (!fileExists(filename)) {
         cerr << "Error: File '" << filename << "' does not exist.\n";
         return 1;
     }
 
-    cout << "[Staging] Ready to enqueue file: " << filename << "\n";
+    if (ignoreManager.isIgnored(filename)) {
+        cout << "Ignored by .minigitignore: " << filename << "\n";
+        return 0;
+    }
+
+    FileMeta meta = getFileMeta(filename);
+    stagingQueue.updateOrPush(meta);
+    undoStack.push(filename);
+    saveState();
+
+    cout << "[Staged] " << filename << "\n";
     return 0;
 }
 
 int Cli::handleStatus() {
-    cout << "[Status] Staging area check (connected to Queue iterator in next step).\n";
+    cout << "Branch: " << commitList.getCurrentBranch()
+         << (commitList.getIsDetached() ? " (detached)" : "") << "\n";
+    cout << "Staged files (" << stagingQueue.size() << "):\n";
+
+    Queue::Iterator it = stagingQueue.getIterator();
+    while (it.hasNext()) {
+        FileMeta item = it.getCurrent();
+        cout << "  - " << item.getPath() << " (" << item.getSize() << " bytes)\n";
+        it.next();
+    }
+
+    return 0;
+}
+
+int Cli::handleCommit(const string& message) {
+    if (stagingQueue.empty()) {
+        cerr << "Error: Nothing staged to commit.\n";
+        return 1;
+    }
+
+    CommitNode* node = commitList.createCommit(message, static_cast<long long>(time(nullptr)));
+    storage.saveCommitNode(*node, stagingQueue);
+    storage.saveCommitFiles(node->id, stagingQueue);
+
+    stagingQueue.clear();
+
+    while (!undoStack.isEmpty()) {
+        undoStack.pop();
+    }
+
+    saveState();
+
+    cout << "[Commit #" << node->id << "] " << node->message
+         << " (parent: " << node->parentId << ")\n";
+    return 0;
+}
+
+int Cli::handleBranch(const string& name) {
+    if (name.empty()) {
+        BranchNode* cur = commitList.getBranchesHead();
+
+        while (cur != nullptr) {
+            cout << (cur->name == commitList.getCurrentBranch() ? "* " : "  ")
+                 << cur->name << "\n";
+            cur = cur->next;
+        }
+
+        return 0;
+    }
+
+    commitList.createBranch(name);
+    saveState();
+    cout << "Branch '" << name << "' created.\n";
+    return 0;
+}
+
+int Cli::handleCheckout(const string& target) {
+    bool isNumber = !target.empty();
+
+    for (char c : target) {
+        if (c < '0' || c > '9') {
+            isNumber = false;
+            break;
+        }
+    }
+
+    if (isNumber) {
+        int id = stoi(target);
+        CommitNode outNode;
+        Queue outFiles;
+
+        if (!storage.loadCommitNode(id, outNode, outFiles)) {
+            cerr << "Error: Commit #" << id << " not found.\n";
+            return 1;
+        }
+
+        storage.restoreCommitFiles(id, outFiles);
+        commitList.checkoutCommit(id);
+        saveState();
+        cout << "HEAD detached at commit #" << id << ".\n";
+        return 0;
+    }
+
+    if (!commitList.checkoutBranch(target)) {
+        cerr << "Error: Branch '" << target << "' not found.\n";
+        return 1;
+    }
+
+    CommitNode* head = commitList.getHeadCommit();
+    if (head != nullptr) {
+        CommitNode outNode;
+        Queue outFiles;
+
+        if (storage.loadCommitNode(head->id, outNode, outFiles))
+            storage.restoreCommitFiles(head->id, outFiles);
+    }
+
+    saveState();
+    cout << "Switched to branch '" << target << "'.\n";
+    return 0;
+}
+
+int Cli::handleUndo() {
+    if (undoStack.isEmpty()) {
+        cout << "Nothing to undo.\n";
+        return 0;
+    }
+
+    string lastFile = undoStack.top();
+    undoStack.pop();
+    stagingQueue.popBack();
+    saveState();
+    cout << "Unstaged: " << lastFile << "\n";
+    return 0;
+}
+
+int Cli::handleStash(const string& subcmd) {
+    if (subcmd == "pop") {
+        if (stashStack.isEmpty()) {
+            cout << "Stash is empty.\n";
+            return 0;
+        }
+
+        stagingQueue = stashStack.top();
+        stashStack.pop();
+        saveState();
+        cout << "Popped stash (" << stagingQueue.size() << " files).\n";
+        return 0;
+    }
+
+    if (stagingQueue.empty()) {
+        cout << "Nothing to stash.\n";
+        return 0;
+    }
+
+    stashStack.push(stagingQueue);
+    stagingQueue.clear();
+    saveState();
+    cout << "Stashed changes.\n";
+    return 0;
+}
+
+int Cli::handleGc() {
+    int deleted = storage.runGarbageCollection();
+    cout << "Garbage collection removed " << deleted << " orphan commit(s).\n";
     return 0;
 }
 
@@ -69,98 +284,54 @@ int Cli::run(int argc, char* argv[]) {
         return 1;
     }
 
+    loadState();
+
     if (command == "add") {
         if (argc < 3) {
             cerr << "Error: Usage 'minigit add <filename>'.\n";
             return 1;
         }
+
         return handleAdd(argv[2]);
-    } 
-    
-    else if (command == "status") 
+    }
+
+    if (command == "status") 
         return handleStatus();
 
-    else if (command == "commit") {
+    if (command == "commit") {
         if (argc < 3) {
-            std::cerr << "Error: Usage 'minigit commit <message>'.\n";
+            cerr << "Error: Usage 'minigit commit <message>'.\n";
             return 1;
         }
 
         return handleCommit(argv[2]);
-    } 
-    
-    else if (command == "branch") {
-        std::string name = (argc >= 3) ? argv[2] : "";
-
+    }
+    if (command == "branch") {
+        string name = (argc >= 3) ? argv[2] : "";
         return handleBranch(name);
-    } 
-    
-    else if (command == "checkout") {
+    }
+
+    if (command == "checkout") {
         if (argc < 3) {
-            std::cerr << "Error: Usage 'minigit checkout <branch|id>'.\n";
+            cerr << "Error: Usage 'minigit checkout <branch|id>'.\n";
             return 1;
         }
-        
+
         return handleCheckout(argv[2]);
     }
-    
-    else {
-        cerr << "Error: Unknown command '" << command << "'.\n";
-        printUsage();
-        return 1;
-    }
-}
 
-int Cli::handleCommit(const std::string& message) {
-    CommitNode* node = commitList.createCommit(message, 0);
-    std::cout << "[Commit #" << node->id << "] " << node->message
-              << " (parent: " << node->parentId << ")\n";
-    return 0;
-}
+    if (command == "undo") 
+        return handleUndo();
 
-int Cli::handleBranch(const std::string& name) {
-    if (name.empty()) {
-        BranchNode* cur = commitList.getBranchesHead();
-        while (cur != nullptr) {
-            std::cout << (cur->name == commitList.getCurrentBranch() ? "* " : "  ")
-                      << cur->name << "\n";
-            cur = cur->next;
-        }
-        
-        return 0;
+    if (command == "stash") {
+        string sub = (argc >= 3) ? argv[2] : "push";
+        return handleStash(sub);
     }
 
-    commitList.createBranch(name);
-    std::cout << "Branch '" << name << "' created.\n";
-    return 0;
-}
+    if (command == "gc") 
+        return handleGc();
 
-int Cli::handleCheckout(const std::string& target) {
-    bool isNumber = !target.empty();
-
-    for (char c : target) {
-        if (c < '0' || c > '9') {
-            isNumber = false;
-            break;
-        }
-    }
-
-    if (isNumber) {
-        int id = std::stoi(target);
-        if (!commitList.checkoutCommit(id)) {
-            std::cerr << "Error: Commit #" << id << " not found.\n";
-            return 1;
-        }
-
-        std::cout << "HEAD detached at commit #" << id << ".\n";
-        return 0;
-    }
-
-    if (!commitList.checkoutBranch(target)) {
-        std::cerr << "Error: Branch '" << target << "' not found.\n";
-        return 1;
-    }
-
-    std::cout << "Switched to branch '" << target << "'.\n";
-    return 0;
+    cerr << "Error: Unknown command '" << command << "'.\n";
+    printUsage();
+    return 1;
 }
