@@ -15,6 +15,7 @@ add_executable(MiniGit
         src/Cli.cpp
         src/CommitList.cpp
         src/main.cpp
+        src/IgnoreManager.cpp
 )
 
 # for testing
@@ -42,4 +43,10 @@ add_executable(test_storage
         src/FileSystemUtils.cpp
         src/Queue.cpp
         src/Storage.cpp
+)
+
+
+add_executable(test_ignore
+        tests/test_ignore.cpp
+        src/IgnoreManager.cpp
 )
