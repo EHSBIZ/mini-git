@@ -39,7 +39,12 @@ class Storage {
     void writeQueue(ofstream& out, const Queue& q) const;
     bool readQueue(ifstream& in, Queue& q) const;
 
+    //  Mark phase: Traversing backwards from a commit and marking all its parents
+    // used for gc
+    void markReachableFrom(int startCommitId, bool* reachable, int maxId) const;
+
     public:
+
     Storage(const string& repositoryDir = ".minigit");
 
     bool initStorage() const;
@@ -77,6 +82,11 @@ class Storage {
     // check commit if exists and deleting
     bool commitExists(int commitId) const;
     bool deleteCommit(int commitId) const;
+
+
+    // running Garbage Collection (Mark & Sweep) and returning number of commits deleted
+    //gc
+    int runGarbageCollection() const;
 
 };
 

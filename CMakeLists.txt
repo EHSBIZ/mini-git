@@ -50,3 +50,11 @@ add_executable(test_ignore
         tests/test_ignore.cpp
         src/IgnoreManager.cpp
 )
+
+add_executable(test_gc
+        tests/test_gc.cpp
+        src/FileMetaData.cpp
+        src/FileSystemUtils.cpp
+        src/Queue.cpp
+        src/Storage.cpp
+)

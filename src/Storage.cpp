@@ -394,3 +394,76 @@ bool Storage::deleteCommit(int commitId) const {
 
     return removedFile;
 }
+
+
+//================================================
+// Garbage collecting phase (gc)
+//================================================
+
+void Storage::markReachableFrom(int startCommitId, bool *reachable, int maxId) const {
+    int currId = startCommitId;
+
+    // traversing backwards while ID is valid and has not been checked before...
+    while (currId > 0 && currId <= maxId && !reachable[currId]) {
+        CommitNode node;
+        Queue dummyFiles;
+
+        // break if file does not exist
+        if (!loadCommitNode(currId, node, dummyFiles)) {
+            break;
+        }
+
+        reachable[currId] = true;
+        currId = node.parentId;
+    }
+}
+
+int Storage::runGarbageCollection() const {
+    string currentBranch;
+    bool isDetached = false;
+    int headCommitId = -1;
+    int nextId = 1;
+
+    // no need to gc if -Head- dose not exists or no commits has been found
+    if (!loadHead(currentBranch, isDetached, headCommitId, nextId)) {
+        return 0;
+    }
+
+    int maxId = nextId - 1;
+    if (maxId <= 0) {
+        return 0;
+    }
+
+    // empty parentheses () automatically initialize all array elements to false.
+    bool* reachable = new bool[maxId + 1]();
+
+
+    // ******* Mark phase 1: (marking active commits) *******
+
+    // 1. begins from HeadCommits
+    Stack<BranchData> branches;
+    if (loadBranches(branches)) {
+        while (!branches.isEmpty()) {
+            BranchData branch = branches.top();
+            branches.pop();
+            markReachableFrom(branch.headCommitId, reachable, maxId);
+        }
+    }
+
+    // 2.begins from  HEAD (necessary to protect commits in the state Detached HEAD)
+    markReachableFrom(headCommitId, reachable, maxId);
+
+    // ******* phase 2: Sweep (deleting orphan commits) *******
+    int deletedCount = 0;
+    for (int id = 1; id <= maxId; id++) {
+        // checking !reachable[id] first, no need to access files for active commits
+        if (!reachable[id] && commitExists(id)) {
+            if (deleteCommit(id)) {
+                deletedCount++;
+            }
+        }
+    }
+
+    delete[] reachable;
+    return deletedCount;
+}
