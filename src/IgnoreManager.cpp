@@ -1,7 +1,7 @@
 //
 // Created by Nikan on 12/22/2026.
 //
-#include "IgnoreManager.h"
+#include "../include/IgnoreManager.h"
 #include <fstream>
 
 IgnoreManager::IgnoreManager() {

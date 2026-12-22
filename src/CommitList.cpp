@@ -1,4 +1,4 @@
-#include "CommitList.hpp"
+#include "../include/CommitList.hpp"
 
 struct CommitRegistryNode {
     CommitNode* commit = nullptr;

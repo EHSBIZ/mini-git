@@ -1,4 +1,4 @@
-#include "Cli.hpp"
+#include "../include/Cli.hpp"
 using namespace std;
 
 int main(int argc, char* argv[]) {
