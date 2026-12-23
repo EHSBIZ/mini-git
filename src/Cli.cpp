@@ -24,7 +24,8 @@ void Cli::printUsage() const {
          << "  minigit ls-files [--sort=size]\n"
          << "  minigit undo\n"
          << "  minigit stash [push|pop]\n"
-         << "  minigit gc\n";
+         << "  minigit gc\n"
+         << "  minigit merge <branch>\n";
 }
 
 void Cli::loadState() {
@@ -38,39 +39,82 @@ void Cli::loadState() {
     int headId = -1;
     int nextId = 1;
 
-    if (storage.loadHead(branch, detached, headId, nextId)) {
-        Stack<BranchData> branches;
+    if (!storage.loadHead(branch, detached, headId, nextId))
+        return;
 
-        if (storage.loadBranches(branches, "branches.txt")) {
-            while (!branches.isEmpty()) {
-                BranchData b = branches.top();
-                branches.pop();
+    Stack<BranchData> branches;
+    bool hasBranches = storage.loadBranches(branches, "branches.txt");
 
-                if (!b.name.empty())
-                    commitList.createBranch(b.name);
+    // 1) ساخت همه شاخه‌ها و نگه داشتن لیست موقت برای ست کردن head بعد از restore
+    Stack<BranchData> branchesCopy;
+
+    if (hasBranches) {
+        while (!branches.isEmpty()) {
+            BranchData b = branches.top();
+            branches.pop();
+
+            if (!b.name.empty()) {
+                commitList.createBranch(b.name);
+                branchesCopy.push(b);
             }
         }
+    }
 
-        // بازسازی کامیت‌های ذخیره‌شده از headId به عقب
-        int curId = headId;
+    // 2) بازسازی زنجیره کامیت‌ها از headId و از head هر شاخه
+    auto restoreChainFrom = [&](int startId) {
+        int curId = startId;
         int guard = 0;
+
         while (curId > 0 && guard < 1024) {
             CommitNode node;
             Queue files;
-            if (!storage.loadCommitNode(curId, node, files)) {
-                break;
-            }
 
-            commitList.checkoutCommit(node.id);
+            if (!storage.loadCommitNode(curId, node, files))
+                break;
+
+            commitList.restoreCommit(node.id, node.message, node.timestamp, node.parentId);
             curId = node.parentId;
             ++guard;
         }
+    };
 
-        if (!detached) 
-            commitList.checkoutBranch(branch);
-        else if (headId > 0)
-            commitList.checkoutCommit(headId);
+    restoreChainFrom(headId);
+
+    Stack<BranchData> branchesRestore = branchesCopy;
+    while (!branchesRestore.isEmpty()) {
+        BranchData b = branchesRestore.top();
+        branchesRestore.pop();
+
+        if (b.headCommitId > 0)
+            restoreChainFrom(b.headCommitId);
     }
+
+    // 3) اتصال head هر شاخه به گره بازسازی‌شده
+    while (!branchesCopy.isEmpty()) {
+        BranchData b = branchesCopy.top();
+        branchesCopy.pop();
+
+        if (!b.name.empty() && b.headCommitId > 0)
+            commitList.setBranchHead(b.name, b.headCommitId);
+    }
+
+    // 4) تنظیم nextId طوری که ID تکراری ساخته نشود
+    int maxId = (headId > 0) ? headId : 0;
+    CommitNode* reg = commitList.getAllCommitsHead();
+
+    while (reg != nullptr) {
+        if (reg->id > maxId) maxId = reg->id;
+        reg = reg->parent;
+    }
+
+    int candidateNext = (nextId > maxId + 1) ? nextId : (maxId + 1);
+    commitList.setNextId(candidateNext);
+
+    // 5) تنظیم وضعیت نهایی HEAD
+    if (!detached)
+        commitList.checkoutBranch(branch);
+    else if (headId > 0)
+        commitList.checkoutCommit(headId);
 }
 
 void Cli::saveState() const {
@@ -158,6 +202,11 @@ int Cli::handleCommit(const string& message) {
     }
 
     CommitNode* node = commitList.createCommit(message, static_cast<long long>(time(nullptr)));
+    if (node == nullptr) {
+        cerr << "Error: Failed to create commit node.\n";
+        return 1;
+    }
+
     storage.saveCommitNode(*node, stagingQueue);
     storage.saveCommitFiles(node->id, stagingQueue);
 
@@ -282,6 +331,10 @@ int Cli::handleLog(bool dateOrder) {
             break;
         }
 
+        if (CommitNode* memNode = commitList.findCommitById(node->id)) {
+            node->secondParent = memNode->secondParent;
+        }
+
         commits[count++] = node;
         currentId = node->parentId;
     }
@@ -291,8 +344,11 @@ int Cli::handleLog(bool dateOrder) {
 
     for (size_t i = 0; i < count; ++i) {
         cout << "commit #" << commits[i]->id
-             << " (parent: " << commits[i]->parentId << ")"
-             << " [" << commits[i]->timestamp << "] "
+             << " (parent: " << commits[i]->parentId << ")";
+        if (commits[i]->secondParent != nullptr) {
+            cout << " (merge: " << commits[i]->secondParent->id << ")";
+        }
+        cout << " [" << commits[i]->timestamp << "] "
              << commits[i]->message << "\n";
     }
 
@@ -450,10 +506,67 @@ int Cli::run(int argc, char* argv[]) {
         return handleStash(sub);
     }
 
+    if (command == "merge") {
+        if (argc < 3) {
+            cerr << "Error: Usage 'minigit merge <branch>'.\n";
+            return 1;
+        }
+        return handleMerge(argv[2]);
+    }
+
     if (command == "gc")
         return handleGc();
 
     cerr << "Error: Unknown command '" << command << "'.\n";
     printUsage();
     return 1;
+}
+
+int Cli::handleMerge(const string& branchName) {
+    if (branchName.empty()) {
+        cerr << "Error: Missing branch name for 'merge'.\n";
+        return 1;
+    }
+
+    if (branchName == commitList.getCurrentBranch()) {
+        cout << "Already up to date.\n";
+        return 0;
+    }
+
+    CommitNode* before = commitList.getHeadCommit();
+    string msg = "Merge branch '" + branchName + "' into " + commitList.getCurrentBranch();
+    CommitNode* merged = commitList.mergeBranch(branchName, msg, static_cast<long long>(time(nullptr)));
+
+    if (merged == nullptr) {
+        cerr << "Error: Cannot merge branch '" << branchName << "'.\n";
+        return 1;
+    }
+
+    if (before != nullptr && merged->id == before->id) {
+        cout << "Already up to date.\n";
+        return 0;
+    }
+
+    Queue mergedFiles = stagingQueue;
+    if (mergedFiles.empty()) {
+        CommitNode tmpNode;
+        Queue targetFiles;
+        int targetId = (merged->secondParent != nullptr) ? merged->secondParent->id : -1;
+        if (targetId > 0 && storage.loadCommitNode(targetId, tmpNode, targetFiles)) {
+            Queue::Iterator it = targetFiles.getIterator();
+            while (it.hasNext()) {
+                mergedFiles.updateOrPush(it.getCurrent());
+                it.next();
+            }
+        }
+    }
+
+    storage.saveCommitNode(*merged, mergedFiles);
+    if (!mergedFiles.empty()) {
+        storage.saveCommitFiles(merged->id, mergedFiles);
+    }
+    saveState();
+
+    cout << "[Merge Commit #" << merged->id << "] " << merged->message << "\n";
+    return 0;
 }

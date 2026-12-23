@@ -32,4 +32,10 @@ public:
     bool getIsDetached() const;
     CommitNode* getAllCommitsHead() const;
     BranchNode* getBranchesHead() const;
+    CommitNode* restoreCommit(int id, const std::string& message, long long timestamp, int parentId);
+    CommitNode* findCommonAncestorDFS(CommitNode* a, CommitNode* b) const;
+    CommitNode* mergeBranch(const std::string& targetBranch, const std::string& message, long long timestamp);
+
+    void setNextId(int id);
+    bool setBranchHead(const std::string& branchName, int commitId);
 };

@@ -13,4 +13,6 @@ struct CommitNode {
     long long timestamp = 0;
     std::string message;
     CommitNode *parent = nullptr;
+    int secondParentId = -1;
+    CommitNode* secondParent = nullptr;
 };

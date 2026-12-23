@@ -34,5 +34,6 @@ private:
     int handleGc();
     int handleLog(bool dateOrder = true);
     int handleLsFiles(bool sortBySize = false);
+    int handleMerge(const std::string& branchName);
     void printUsage() const;
 };
