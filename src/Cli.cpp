@@ -46,15 +46,29 @@ void Cli::loadState() {
                 BranchData b = branches.top();
                 branches.pop();
 
-                if (!b.name.empty()) {
+                if (!b.name.empty())
                     commitList.createBranch(b.name);
-                }
             }
         }
 
-        commitList.checkoutBranch(branch);
+        // بازسازی کامیت‌های ذخیره‌شده از headId به عقب
+        int curId = headId;
+        int guard = 0;
+        while (curId > 0 && guard < 1024) {
+            CommitNode node;
+            Queue files;
+            if (!storage.loadCommitNode(curId, node, files)) {
+                break;
+            }
 
-        if (detached && headId > 0)
+            commitList.checkoutCommit(node.id);
+            curId = node.parentId;
+            ++guard;
+        }
+
+        if (!detached) 
+            commitList.checkoutBranch(branch);
+        else if (headId > 0)
             commitList.checkoutCommit(headId);
     }
 }
