@@ -4,6 +4,7 @@
 #include "Queue.h"
 #include "Stack.h"
 #include "IgnoreManager.h"
+#include "Sorting.hpp"
 #include <string>
 
 class Cli {
@@ -26,10 +27,12 @@ private:
     int handleAdd(const std::string& filename);
     int handleStatus();
     int handleCommit(const std::string& message);
-    int handleBranch(const std::string& name);
+    int handleBranch(const std::string& name, bool sortAlpha = true);
     int handleCheckout(const std::string& target);
     int handleUndo();
     int handleStash(const std::string& subcmd);
     int handleGc();
+    int handleLog(bool dateOrder = true);
+    int handleLsFiles(bool sortBySize = false);
     void printUsage() const;
 };

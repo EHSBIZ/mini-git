@@ -3,6 +3,7 @@
 #include <iostream>
 #include <filesystem>
 #include <ctime>
+#include <cstddef>
 
 using namespace std;
 namespace fs = filesystem;
@@ -17,8 +18,10 @@ void Cli::printUsage() const {
          << "  minigit add <filename>\n"
          << "  minigit status\n"
          << "  minigit commit <message>\n"
-         << "  minigit branch [name]\n"
+         << "  minigit branch [name | --sort]\n"
          << "  minigit checkout <branch|id>\n"
+         << "  minigit log [--date-order]\n"
+         << "  minigit ls-files [--sort=size]\n"
          << "  minigit undo\n"
          << "  minigit stash [push|pop]\n"
          << "  minigit gc\n";
@@ -51,7 +54,7 @@ void Cli::loadState() {
 
         commitList.checkoutBranch(branch);
 
-        if (detached && headId > 0) 
+        if (detached && headId > 0)
             commitList.checkoutCommit(headId);
     }
 }
@@ -157,22 +160,42 @@ int Cli::handleCommit(const string& message) {
     return 0;
 }
 
-int Cli::handleBranch(const string& name) {
-    if (name.empty()) {
-        BranchNode* cur = commitList.getBranchesHead();
-
-        while (cur != nullptr) {
-            cout << (cur->name == commitList.getCurrentBranch() ? "* " : "  ")
-                 << cur->name << "\n";
-            cur = cur->next;
-        }
-
+int Cli::handleBranch(const string& name, bool sortAlpha) {
+    if (!name.empty()) {
+        commitList.createBranch(name);
+        saveState();
+        cout << "Branch '" << name << "' created.\n";
         return 0;
     }
 
-    commitList.createBranch(name);
-    saveState();
-    cout << "Branch '" << name << "' created.\n";
+    size_t count = 0;
+    BranchNode* cur = commitList.getBranchesHead();
+
+    while (cur != nullptr) {
+        ++count;
+        cur = cur->next;
+    }
+
+    if (count == 0)
+        return 0;
+
+    string* names = new string[count];
+    cur = commitList.getBranchesHead();
+
+    for (size_t i = 0; i < count; ++i) {
+        names[i] = cur->name;
+        cur = cur->next;
+    }
+
+    if (sortAlpha)
+        Sorting::sortBranchesAlpha(names, count);
+
+    string active = commitList.getCurrentBranch();
+
+    for (size_t i = 0; i < count; ++i)
+        cout << (names[i] == active ? "* " : "  ") << names[i] << "\n";
+
+    delete[] names;
     return 0;
 }
 
@@ -219,6 +242,77 @@ int Cli::handleCheckout(const string& target) {
 
     saveState();
     cout << "Switched to branch '" << target << "'.\n";
+    return 0;
+}
+
+int Cli::handleLog(bool dateOrder) {
+    CommitNode* head = commitList.getHeadCommit();
+
+    if (head == nullptr) {
+        cout << "No commits yet.\n";
+        return 0;
+    }
+
+    const size_t capacity = 256;
+    CommitNode** commits = new CommitNode*[capacity];
+    size_t count = 0;
+
+    int currentId = head->id;
+
+    while (currentId > 0 && count < capacity) {
+        CommitNode* node = new CommitNode();
+        Queue files;
+
+        if (!storage.loadCommitNode(currentId, *node, files)) {
+            delete node;
+            break;
+        }
+
+        commits[count++] = node;
+        currentId = node->parentId;
+    }
+
+    if (dateOrder && count > 1)
+        Sorting::sortCommitsByTime(commits, count, true);
+
+    for (size_t i = 0; i < count; ++i) {
+        cout << "commit #" << commits[i]->id
+             << " (parent: " << commits[i]->parentId << ")"
+             << " [" << commits[i]->timestamp << "] "
+             << commits[i]->message << "\n";
+    }
+
+    for (size_t i = 0; i < count; ++i)
+        delete commits[i];
+
+    delete[] commits;
+    return 0;
+}
+
+int Cli::handleLsFiles(bool sortBySize) {
+    size_t count = stagingQueue.size();
+
+    if (count == 0) {
+        cout << "No staged files.\n";
+        return 0;
+    }
+
+    FileMeta* files = new FileMeta[count];
+    Queue::Iterator it = stagingQueue.getIterator();
+    size_t idx = 0;
+
+    while (it.hasNext() && idx < count) {
+        files[idx++] = it.getCurrent();
+        it.next();
+    }
+
+    if (sortBySize && count > 1)
+        Sorting::sortFilesBySize(files, count, false);
+
+    for (size_t i = 0; i < count; ++i)
+        cout << files[i].getPath() << " (" << files[i].getSize() << " bytes)\n";
+
+    delete[] files;
     return 0;
 }
 
@@ -276,7 +370,7 @@ int Cli::run(int argc, char* argv[]) {
 
     string command = argv[1];
 
-    if (command == "init") 
+    if (command == "init")
         return handleInit();
 
     if (!repoExists()) {
@@ -295,7 +389,7 @@ int Cli::run(int argc, char* argv[]) {
         return handleAdd(argv[2]);
     }
 
-    if (command == "status") 
+    if (command == "status")
         return handleStatus();
 
     if (command == "commit") {
@@ -306,9 +400,13 @@ int Cli::run(int argc, char* argv[]) {
 
         return handleCommit(argv[2]);
     }
+
     if (command == "branch") {
+        if (argc >= 3 && string(argv[2]) == "--sort")
+            return handleBranch("", true);
+
         string name = (argc >= 3) ? argv[2] : "";
-        return handleBranch(name);
+        return handleBranch(name, true);
     }
 
     if (command == "checkout") {
@@ -320,7 +418,17 @@ int Cli::run(int argc, char* argv[]) {
         return handleCheckout(argv[2]);
     }
 
-    if (command == "undo") 
+    if (command == "log") {
+        bool dateOrder = (argc < 3) || (string(argv[2]) == "--date-order");
+        return handleLog(dateOrder);
+    }
+
+    if (command == "ls-files") {
+        bool sortBySize = (argc >= 3) && (string(argv[2]) == "--sort=size");
+        return handleLsFiles(sortBySize);
+    }
+
+    if (command == "undo")
         return handleUndo();
 
     if (command == "stash") {
@@ -328,7 +436,7 @@ int Cli::run(int argc, char* argv[]) {
         return handleStash(sub);
     }
 
-    if (command == "gc") 
+    if (command == "gc")
         return handleGc();
 
     cerr << "Error: Unknown command '" << command << "'.\n";
