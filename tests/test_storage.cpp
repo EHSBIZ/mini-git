@@ -103,6 +103,7 @@ int main() {
     node.parentId = 9;
     node.timestamp = 1766320000;
     node.message = "Implement Phase 2 storage";
+    node.secondParentId = 7;
 
     check(storage.saveCommitNode(node, commitFiles) == true, "saveCommitNode succeeded");
     check(storage.saveCommitFiles(node.id, commitFiles) == true, "saveCommitFiles backed up real file");
@@ -118,7 +119,7 @@ int main() {
     CommitNode loadedNode;
     Queue loadedCommitFiles;
     check(storage.loadCommitNode(10, loadedNode, loadedCommitFiles) == true, "loadCommitNode succeeded");
-    check(loadedNode.id == 10 && loadedNode.parentId == 9 &&
+    check(loadedNode.id == 10 && loadedNode.parentId == 9 && loadedNode.secondParentId == 7 &&
           loadedNode.timestamp == 1766320000 &&
           loadedNode.message == "Implement Phase 2 storage",
           "CommitNode metadata matches exactly");

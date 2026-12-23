@@ -83,6 +83,19 @@ int main() {
     // ۶. اجرای مجدد GC (باید هیچ چیزی حذف نکند)
     check(storage.runGarbageCollection() == 0, "Second GC run deletes 0 commits");
 
+    // A merge commit keeps both parent histories reachable.
+    CommitNode mergeNode = makeCommit(9, 2, "merge commit");
+    mergeNode.secondParentId = 6;
+    check(storage.saveCommitNode(mergeNode, emptyFiles), "Merge metadata saved for second-parent GC test");
+    Stack<BranchData> mergedBranches;
+    mergedBranches.push(BranchData("main", 9));
+    storage.saveBranches(mergedBranches);
+    storage.saveHead("main", false, 9, 10);
+    check(storage.runGarbageCollection() == 1, "GC removes only the now-unreferenced detached chain");
+    check(storage.commitExists(2) && storage.commitExists(5) && storage.commitExists(6) && storage.commitExists(9),
+          "GC retains ancestors from both merge parents");
+    check(!storage.commitExists(7), "GC removes old detached head after it loses all references");
+
     filesystem::remove_all(testRepo);
 
     cout << "\nSummary: " << passed << " passed, " << failed << " failed.\n";

@@ -199,8 +199,10 @@ bool Storage::saveCommitNode(const CommitNode& node, const Queue& files) const {
         return false;
     }
 
+    out << "MINIGIT_COMMIT_V2\n";
     out << node.id << "\n";
     out << node.parentId << "\n";
+    out << node.secondParentId << "\n";
     out << node.timestamp << "\n";
     out << node.message << "\n";
     writeQueue(out, files); // saving commit files
@@ -217,10 +219,17 @@ bool Storage::loadCommitNode(int commitId, CommitNode& outNode, Queue& outFiles)
         return false;
     }
 
-    if (!(in >> outNode.id >> outNode.parentId >> outNode.timestamp)) {
-        return false;
+    string firstLine;
+    if (!getline(in, firstLine)) return false;
+    if (firstLine == "MINIGIT_COMMIT_V2") {
+        if (!(in >> outNode.id >> outNode.parentId >> outNode.secondParentId >> outNode.timestamp)) return false;
+        in.ignore();
+    } else {
+        try { outNode.id = stoi(firstLine); } catch (...) { return false; }
+        outNode.secondParentId = -1;
+        if (!(in >> outNode.parentId >> outNode.timestamp)) return false;
+        in.ignore();
     }
-    in.ignore(); // ignoring \n after reading timestamp
     getline(in, outNode.message);
 
     outNode.parent = nullptr; // address will be defined later in CommitList
@@ -234,6 +243,7 @@ bool Storage::loadCommitNode(int commitId, CommitNode& outNode, Queue& outFiles)
 
 bool Storage::saveCommitFiles(int commitId, const Queue& files) const {
     string objDir = repoDir + "/objects/" + to_string(commitId);
+    filesystem::remove_all(objDir);
     createDirectory(objDir);
 
     Queue::Iterator it = files.getIterator();
@@ -248,9 +258,20 @@ bool Storage::saveCommitFiles(int commitId, const Queue& files) const {
             createDirectory(p.parent_path().string());
         }
 
-        if (!copyFile(srcPath, destPath)) {
-            return false;
+        bool copied = false;
+        string currentBranch;
+        bool detached = false;
+        int headId = -1, nextId = 1;
+        loadHead(currentBranch, detached, headId, nextId);
+        if (filesystem::is_regular_file(srcPath) && calculateChecksum(srcPath) == item.getChecksum())
+            copied = copyFile(srcPath, destPath);
+        for (int sourceId = 1; sourceId < nextId && !copied; ++sourceId) {
+            string candidate = repoDir + "/objects/" + to_string(sourceId) + "/" + srcPath;
+            if (filesystem::is_regular_file(candidate) && calculateChecksum(candidate) == item.getChecksum())
+                copied = copyFile(candidate, destPath);
         }
+        if (!copied && filesystem::is_regular_file(srcPath)) copied = copyFile(srcPath, destPath);
+        if (!copied) return false;
         it.next();
     }
 
@@ -258,12 +279,14 @@ bool Storage::saveCommitFiles(int commitId, const Queue& files) const {
 }
 
 bool Storage::restoreCommitFiles(int commitId, const Queue& files) const {
-    string objDir = repoDir + "/objects/" + to_string(commitId);
+    string currentBranch;
+    bool detached = false;
+    int headId = -1, nextId = commitId + 1;
+    loadHead(currentBranch, detached, headId, nextId);
 
     Queue::Iterator it = files.getIterator();
     while (it.hasNext()) {
         FileMeta item = it.getCurrent();
-        string srcPath = objDir + "/" + item.getPath();
         string destPath = item.getPath();
 
         filesystem::path p(destPath);
@@ -271,9 +294,14 @@ bool Storage::restoreCommitFiles(int commitId, const Queue& files) const {
             createDirectory(p.parent_path().string());
         }
 
-        if (!copyFile(srcPath, destPath)) {
-            return false;
+        string sourcePath;
+        string preferred = repoDir + "/objects/" + to_string(commitId) + "/" + item.getPath();
+        if (filesystem::is_regular_file(preferred) && calculateChecksum(preferred) == item.getChecksum()) sourcePath = preferred;
+        for (int sourceId = 1; sourcePath.empty() && sourceId < nextId; ++sourceId) {
+            string candidate = repoDir + "/objects/" + to_string(sourceId) + "/" + item.getPath();
+            if (filesystem::is_regular_file(candidate) && calculateChecksum(candidate) == item.getChecksum()) sourcePath = candidate;
         }
+        if (sourcePath.empty() || !copyFile(sourcePath, destPath)) return false;
         it.next();
     }
 
@@ -401,20 +429,17 @@ bool Storage::deleteCommit(int commitId) const {
 //================================================
 
 void Storage::markReachableFrom(int startCommitId, bool *reachable, int maxId) const {
-    int currId = startCommitId;
-
-    // traversing backwards while ID is valid and has not been checked before...
-    while (currId > 0 && currId <= maxId && !reachable[currId]) {
+    Stack<int> pending;
+    pending.push(startCommitId);
+    while (!pending.isEmpty()) {
+        int id = pending.top(); pending.pop();
+        if (id <= 0 || id > maxId || reachable[id]) continue;
         CommitNode node;
-        Queue dummyFiles;
-
-        // break if file does not exist
-        if (!loadCommitNode(currId, node, dummyFiles)) {
-            break;
-        }
-
-        reachable[currId] = true;
-        currId = node.parentId;
+        Queue ignored;
+        if (!loadCommitNode(id, node, ignored)) continue;
+        reachable[id] = true;
+        pending.push(node.parentId);
+        pending.push(node.secondParentId);
     }
 }
 

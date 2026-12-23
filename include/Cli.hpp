@@ -15,7 +15,8 @@ private:
     Storage storage{".minigit"};
     CommitList commitList;
     Queue stagingQueue;
-    Stack<std::string> undoStack;
+    Stack<Queue> undoStack;
+    Stack<std::string> undoActions;
     Stack<Queue> stashStack;
     IgnoreManager ignoreManager;
 
@@ -35,5 +36,8 @@ private:
     int handleLog(bool dateOrder = true);
     int handleLsFiles(bool sortBySize = false);
     int handleMerge(const std::string& branchName);
+    void collectTrackedFiles(int commitId, Queue& files, int depth = 0) const;
+    void collectTrackedFilesImpl(int commitId, Queue& files, Queue& visited, int depth) const;
+    bool restoreWorkingTree(int targetCommitId, int previousCommitId) const;
     void printUsage() const;
 };

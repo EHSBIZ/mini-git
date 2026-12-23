@@ -1,5 +1,6 @@
-cmake_minimum_required(VERSION 4.1)
+cmake_minimum_required(VERSION 3.16)
 project(MiniGit)
+enable_testing()
 
 set(CMAKE_CXX_STANDARD 20)
 include_directories(include)
@@ -14,6 +15,7 @@ add_executable(MiniGit
         src/Storage.cpp
         src/Cli.cpp
         src/CommitList.cpp
+        src/Sorting.cpp
         src/main.cpp
         src/IgnoreManager.cpp
 )
@@ -58,3 +60,38 @@ add_executable(test_gc
         src/Queue.cpp
         src/Storage.cpp
 )
+
+add_executable(test_merge
+        tests/test_merge.cpp
+        src/CommitList.cpp
+        src/Queue.cpp
+        src/FileMetaData.cpp
+)
+
+add_executable(test_cli
+        tests/test_cli.cpp
+        src/FileMetaData.cpp
+        src/FileSystemUtils.cpp
+        src/Queue.cpp
+        src/Storage.cpp
+        src/Cli.cpp
+        src/CommitList.cpp
+        src/Sorting.cpp
+        src/IgnoreManager.cpp
+)
+
+add_executable(test_sorting
+        tests/test_sorting.cpp
+        src/Sorting.cpp
+        src/FileMetaData.cpp
+)
+
+add_test(NAME fs COMMAND test_fs)
+add_test(NAME queue COMMAND test_queue)
+add_test(NAME stack COMMAND test_stack)
+add_test(NAME storage COMMAND test_storage)
+add_test(NAME ignore COMMAND test_ignore)
+add_test(NAME gc COMMAND test_gc)
+add_test(NAME merge COMMAND test_merge)
+add_test(NAME cli COMMAND test_cli)
+add_test(NAME sorting COMMAND test_sorting)

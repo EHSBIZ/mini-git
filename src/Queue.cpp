@@ -194,6 +194,19 @@ bool Queue::popBack() {
     return true;
 }
 
+bool Queue::removePath(const string& path) {
+    Queue kept;
+    bool removed = false;
+    while (!empty()) {
+        FileMeta item = front();
+        pop();
+        if (!removed && item.getPath() == path) removed = true;
+        else kept.push(item);
+    }
+    *this = kept;
+    return removed;
+}
+
 Queue::Iterator Queue::getIterator() const {
     return Iterator(this);
 }

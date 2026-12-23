@@ -1,4 +1,6 @@
 #include "../include/CommitList.hpp"
+#include "../include/Queue.h"
+#include "../include/Stack.h"
 
 struct CommitRegistryNode {
     CommitNode* commit = nullptr;
@@ -125,6 +127,21 @@ void CommitList::createBranch(const std::string& branchName) {
     branchesHead = newBranch;
 }
 
+bool CommitList::deleteBranch(const std::string& branchName) {
+    if (branchName == currentBranch) return false;
+    BranchNode* previous = nullptr;
+    BranchNode* current = branchesHead;
+    while (current != nullptr && current->name != branchName) {
+        previous = current;
+        current = current->next;
+    }
+    if (current == nullptr) return false;
+    if (previous == nullptr) branchesHead = current->next;
+    else previous->next = current->next;
+    delete current;
+    return true;
+}
+
 std::string CommitList::getCurrentBranch() const {
     return currentBranch;
 }
@@ -142,37 +159,46 @@ BranchNode* CommitList::getBranchesHead() const {
 }
 
 namespace {
-    bool isAncestorDFS(CommitNode* current, const CommitNode* target, int depth = 0) {
-        if (current == nullptr || target == nullptr || depth > 2048) return false;
-        if (current->id == target->id) return true;
-        if (current->parent != nullptr && isAncestorDFS(current->parent, target, depth + 1))
-            return true;
+    std::string visitedKey(int id) { return "commit:" + std::to_string(id); }
 
+    bool isAncestorDFS(CommitNode* current, const CommitNode* target) {
+        if (current == nullptr || target == nullptr) return false;
+        Stack<CommitNode*> pending;
+        Queue visited;
+        pending.push(current);
+        while (!pending.isEmpty()) {
+            CommitNode* node = pending.top(); pending.pop();
+            if (node == nullptr) continue;
+            if (node->id == target->id) return true;
+            std::string key = visitedKey(node->id);
+            if (visited.contains(key)) continue;
+            visited.push(FileMeta(key, 0, ""));
+            if (node->secondParent != nullptr) pending.push(node->secondParent);
+            if (node->parent != nullptr) pending.push(node->parent);
+        }
         return false;
     }
 
-    CommitNode* dfsFindLCA(CommitNode* curA, const CommitNode* rootB, int depth = 0) {
-        if (curA == nullptr || rootB == nullptr || depth > 2048) return nullptr;
-
-        const CommitNode* curB = rootB;
-        int guardB = 0;
-
-        while (curB != nullptr && guardB < 2048) {
-            if (curA->id == curB->id) return curA;
-            curB = curB->parent;
-            ++guardB;
+    CommitNode* dfsFindLCA(CommitNode* rootA, const CommitNode* rootB) {
+        if (rootA == nullptr || rootB == nullptr) return nullptr;
+        Stack<CommitNode*> pending;
+        Queue visited;
+        pending.push(rootA);
+        while (!pending.isEmpty()) {
+            CommitNode* node = pending.top(); pending.pop();
+            if (node == nullptr) continue;
+            std::string key = visitedKey(node->id);
+            if (visited.contains(key)) continue;
+            visited.push(FileMeta(key, 0, ""));
+            if (isAncestorDFS(const_cast<CommitNode*>(rootB), node)) return node;
+            if (node->secondParent != nullptr) pending.push(node->secondParent);
+            if (node->parent != nullptr) pending.push(node->parent);
         }
-
-        if (curA->parent != nullptr) {
-            CommitNode* found = dfsFindLCA(curA->parent, rootB, depth + 1);
-            if (found != nullptr) return found;
-        }
-
         return nullptr;
     }
 }
 
-CommitNode* CommitList::restoreCommit(int id, const std::string& message, long long timestamp, int parentId) {
+CommitNode* CommitList::restoreCommit(int id, const std::string& message, long long timestamp, int parentId, int secondParentId) {
     if (CommitNode* existing = findCommitById(id))
         return existing;
 
@@ -182,6 +208,8 @@ CommitNode* CommitList::restoreCommit(int id, const std::string& message, long l
     node->timestamp = timestamp;
     node->parentId = parentId;
     node->parent = (parentId > 0) ? findCommitById(parentId) : nullptr;
+    node->secondParentId = secondParentId;
+    node->secondParent = (secondParentId > 0) ? findCommitById(secondParentId) : nullptr;
 
     registerCommit(node);
     allCommitsHead = node;
@@ -209,6 +237,15 @@ CommitNode* CommitList::mergeBranch(const std::string& targetBranch, const std::
     if (currentHead->id == target->head->id)
         return currentHead;
 
+    if (isAncestorDFS(currentHead, target->head)) return currentHead;
+    if (isAncestorDFS(target->head, currentHead)) {
+        if (!isDetached) {
+            BranchNode* active = findBranch(currentBranch);
+            if (active != nullptr) active->head = target->head;
+        } else detachedHead = target->head;
+        return target->head;
+    }
+
     CommitNode* lca = findCommonAncestorDFS(currentHead, target->head);
     (void)lca; // برای شفافیت مسیر DAG/DFS در ادغام
 
@@ -227,6 +264,8 @@ void CommitList::setNextId(int id) {
     if (id > nextId)
         nextId = id;
 }
+
+int CommitList::getNextId() const { return nextId; }
 
 bool CommitList::setBranchHead(const std::string& branchName, int commitId) {
     BranchNode* branch = findBranch(branchName);

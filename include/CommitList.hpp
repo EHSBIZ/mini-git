@@ -28,14 +28,16 @@ public:
     bool checkoutCommit(int id);
     bool checkoutBranch(const std::string& branchName);
     void createBranch(const std::string& branchName);
+    bool deleteBranch(const std::string& branchName);
     std::string getCurrentBranch() const;
     bool getIsDetached() const;
     CommitNode* getAllCommitsHead() const;
     BranchNode* getBranchesHead() const;
-    CommitNode* restoreCommit(int id, const std::string& message, long long timestamp, int parentId);
+    CommitNode* restoreCommit(int id, const std::string& message, long long timestamp, int parentId, int secondParentId = -1);
     CommitNode* findCommonAncestorDFS(CommitNode* a, CommitNode* b) const;
     CommitNode* mergeBranch(const std::string& targetBranch, const std::string& message, long long timestamp);
 
     void setNextId(int id);
+    int getNextId() const;
     bool setBranchHead(const std::string& branchName, int commitId);
 };

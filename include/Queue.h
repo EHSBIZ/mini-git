@@ -56,6 +56,7 @@ class Queue {
     bool contains(const string& path) const;     // بررسی تکراری بودن فایل در صف
     void updateOrPush(const FileMeta& item);     // اگر فایل بود آپدیت کن، وگرنه push کن
     bool popBack();                              // حذف آخرین عنصر (برای undo روی add)
+    bool removePath(const string& path);
 
     // ساخت پیمایشگر از ابتدای صف
     Iterator getIterator() const;
