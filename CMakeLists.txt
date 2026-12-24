@@ -13,6 +13,7 @@ add_executable(MiniGit
         src/FileSystemUtils.cpp
         src/Queue.cpp
         src/Storage.cpp
+        src/DeltaEngine.cpp
         src/Cli.cpp
         src/CommitList.cpp
         src/Sorting.cpp
@@ -45,8 +46,8 @@ add_executable(test_storage
         src/FileSystemUtils.cpp
         src/Queue.cpp
         src/Storage.cpp
+        src/DeltaEngine.cpp
 )
-
 
 add_executable(test_ignore
         tests/test_ignore.cpp
@@ -59,6 +60,7 @@ add_executable(test_gc
         src/FileSystemUtils.cpp
         src/Queue.cpp
         src/Storage.cpp
+        src/DeltaEngine.cpp
 )
 
 add_executable(test_merge
@@ -74,6 +76,7 @@ add_executable(test_cli
         src/FileSystemUtils.cpp
         src/Queue.cpp
         src/Storage.cpp
+        src/DeltaEngine.cpp
         src/Cli.cpp
         src/CommitList.cpp
         src/Sorting.cpp
@@ -86,6 +89,15 @@ add_executable(test_sorting
         src/FileMetaData.cpp
 )
 
+add_executable(test_delta
+        tests/test_delta.cpp
+        src/DeltaEngine.cpp
+        src/FileMetaData.cpp
+        src/FileSystemUtils.cpp
+        src/Queue.cpp
+        src/Storage.cpp
+)
+
 add_test(NAME fs COMMAND test_fs)
 add_test(NAME queue COMMAND test_queue)
 add_test(NAME stack COMMAND test_stack)
@@ -95,3 +107,4 @@ add_test(NAME gc COMMAND test_gc)
 add_test(NAME merge COMMAND test_merge)
 add_test(NAME cli COMMAND test_cli)
 add_test(NAME sorting COMMAND test_sorting)
+add_test(NAME delta COMMAND test_delta)

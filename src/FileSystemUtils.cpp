@@ -40,21 +40,19 @@ long long getFileSize(const string& path) {
     return fs::file_size(path);
 }
 
-string calculateChecksum(const string& path) {
-    FILE* file = fopen(path.c_str(), "rb");
-    if (file == nullptr) {
+string calculateChecksum(const string& filePath) {
+    ifstream in(filePath, ios::binary);
+    if (!in.is_open()) {
         return "";
     }
 
-    long long sum = 0;
-    int ch;
-
-    while ((ch = fgetc(file)) != EOF) {
-        sum += ch;
+    unsigned long long hash = 0;
+    char ch;
+    while (in.get(ch)) {
+        hash = hash * 31 + static_cast<unsigned char>(ch);
     }
 
-    fclose(file);
-    return to_string(sum);
+    return to_string(hash);
 }
 
 FileMeta getFileMeta(const string& path) {

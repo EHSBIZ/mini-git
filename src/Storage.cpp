@@ -3,6 +3,7 @@
 //
 #include "../include/Storage.h"
 #include "../include/FileSystemUtils.h"
+#include "DeltaEngine.h"
 #include <filesystem>
 
 Storage::Storage(const string& repositoryDir) {
@@ -242,9 +243,16 @@ bool Storage::loadCommitNode(int commitId, CommitNode& outNode, Queue& outFiles)
 // ==========================================
 
 bool Storage::saveCommitFiles(int commitId, const Queue& files) const {
-    string objDir = repoDir + "/objects/" + to_string(commitId);
+   string objDir = repoDir + "/objects/" + to_string(commitId);
     filesystem::remove_all(objDir);
     createDirectory(objDir);
+
+    string currentBranch;
+    bool detached = false;
+    int headId = -1;
+    int nextId = (commitId > 0) ? (commitId + 1) : 1;
+    loadHead(currentBranch, detached, headId, nextId);
+    if (commitId > 0 && nextId <= commitId) nextId = commitId + 1;
 
     Queue::Iterator it = files.getIterator();
     while (it.hasNext()) {
@@ -252,26 +260,58 @@ bool Storage::saveCommitFiles(int commitId, const Queue& files) const {
         string srcPath = item.getPath();
         string destPath = objDir + "/" + srcPath;
 
-        // اگر فایل داخل زیرپوشه بود، اول پوشه والدش را در مقصد می‌سازیم
         filesystem::path p(destPath);
         if (p.has_parent_path()) {
             createDirectory(p.parent_path().string());
         }
 
-        bool copied = false;
-        string currentBranch;
-        bool detached = false;
-        int headId = -1, nextId = 1;
-        loadHead(currentBranch, detached, headId, nextId);
-        if (filesystem::is_regular_file(srcPath) && calculateChecksum(srcPath) == item.getChecksum())
-            copied = copyFile(srcPath, destPath);
-        for (int sourceId = 1; sourceId < nextId && !copied; ++sourceId) {
-            string candidate = repoDir + "/objects/" + to_string(sourceId) + "/" + srcPath;
-            if (filesystem::is_regular_file(candidate) && calculateChecksum(candidate) == item.getChecksum())
-                copied = copyFile(candidate, destPath);
+        // ۱. خواندن محتوای خام فایل (از دیسک یا در حالت merge از کامیت‌های قبلی)
+        string newContent;
+        bool hasContent = false;
+
+        if (filesystem::is_regular_file(srcPath) && calculateChecksum(srcPath) == item.getChecksum()) {
+            hasContent = readFileBytes(srcPath, newContent);
         }
-        if (!copied && filesystem::is_regular_file(srcPath)) copied = copyFile(srcPath, destPath);
-        if (!copied) return false;
+        for (int sourceId = 1; sourceId < nextId && !hasContent; ++sourceId) {
+            if (sourceId == commitId) continue;
+            if (objectMatchesChecksum(sourceId, srcPath, item.getChecksum())) {
+                int dummyDepth = 0;
+                hasContent = readObjectContent(sourceId, srcPath, newContent, dummyDepth);
+            }
+        }
+        if (!hasContent && filesystem::is_regular_file(srcPath)) {
+            hasContent = readFileBytes(srcPath, newContent);
+        }
+        if (!hasContent) return false;
+
+        string storedChecksum = item.getChecksum();
+        if (storedChecksum.empty() && filesystem::is_regular_file(srcPath)) {
+            storedChecksum = calculateChecksum(srcPath);
+        }
+
+        // ۲. تصمیم‌گیری بین ذخیره FULL یا DELTA
+        string fullObj = "MINIGIT_FULL " + storedChecksum + "\n" + newContent;
+        string toWrite = fullObj;
+
+        if (commitId > 0) {
+            int baseId = findParentWithFile(commitId, srcPath);
+            if (baseId > 0) {
+                string baseContent;
+                int baseDepth = 0;
+                if (readObjectContent(baseId, srcPath, baseContent, baseDepth) && baseDepth < MAX_DELTA_CHAIN) {
+                    string deltaBody = DeltaEngine::computeDelta(baseContent, newContent);
+                    string deltaObj = "MINIGIT_DELTA " + to_string(baseId) + " "
+                                    + to_string(baseDepth + 1) + " " + storedChecksum + "\n"
+                                    + deltaBody;
+                    // فقط وقتی دلتا ذخیره می‌کنیم که واقعاً کم‌حجم‌تر از فایل کامل باشد
+                    if (deltaObj.size() < fullObj.size()) {
+                        toWrite = deltaObj;
+                    }
+                }
+            }
+        }
+
+        if (!writeFileBytes(destPath, toWrite)) return false;
         it.next();
     }
 
@@ -281,8 +321,10 @@ bool Storage::saveCommitFiles(int commitId, const Queue& files) const {
 bool Storage::restoreCommitFiles(int commitId, const Queue& files) const {
     string currentBranch;
     bool detached = false;
-    int headId = -1, nextId = commitId + 1;
+    int headId = -1;
+    int nextId = (commitId > 0) ? (commitId + 1) : 1;
     loadHead(currentBranch, detached, headId, nextId);
+    int scanLimit = (commitId > 0 && commitId + 1 > nextId) ? (commitId + 1) : nextId;
 
     Queue::Iterator it = files.getIterator();
     while (it.hasNext()) {
@@ -294,14 +336,28 @@ bool Storage::restoreCommitFiles(int commitId, const Queue& files) const {
             createDirectory(p.parent_path().string());
         }
 
-        string sourcePath;
-        string preferred = repoDir + "/objects/" + to_string(commitId) + "/" + item.getPath();
-        if (filesystem::is_regular_file(preferred) && calculateChecksum(preferred) == item.getChecksum()) sourcePath = preferred;
-        for (int sourceId = 1; sourcePath.empty() && sourceId < nextId; ++sourceId) {
-            string candidate = repoDir + "/objects/" + to_string(sourceId) + "/" + item.getPath();
-            if (filesystem::is_regular_file(candidate) && calculateChecksum(candidate) == item.getChecksum()) sourcePath = candidate;
+        bool found = false;
+        int sourceCommitId = -1;
+
+        if (objectMatchesChecksum(commitId, item.getPath(), item.getChecksum())) {
+            found = true;
+            sourceCommitId = commitId;
         }
-        if (sourcePath.empty() || !copyFile(sourcePath, destPath)) return false;
+        for (int sourceId = 1; !found && sourceId < scanLimit; ++sourceId) {
+            if (objectMatchesChecksum(sourceId, item.getPath(), item.getChecksum())) {
+                found = true;
+                sourceCommitId = sourceId;
+            }
+        }
+        if (!found) return false;
+
+        string restoredContent;
+        int dummyDepth = 0;
+        if (!readObjectContent(sourceCommitId, item.getPath(), restoredContent, dummyDepth)) {
+            return false;
+        }
+        if (!writeFileBytes(destPath, restoredContent)) return false;
+
         it.next();
     }
 
@@ -491,4 +547,163 @@ int Storage::runGarbageCollection() const {
 
     delete[] reachable;
     return deletedCount;
+}
+
+
+bool Storage::readFileBytes(const string &filePath, string &outContent) {
+    ifstream in(filePath, ios::binary);
+    if (!in.is_open()) {
+        return false;
+    }
+
+    outContent.clear();
+    char ch;
+    while (in.get(ch)) {
+        outContent += ch;
+    }
+
+    return true;
+}
+
+
+bool Storage::writeFileBytes(const string &filePath, const string &content) {
+    ofstream out(filePath, ios::binary);
+    if (!out.is_open()) {
+        return false;
+    }
+
+    for (size_t i = 0; i < content.size(); i++) {
+        out.put(content[i]);
+    }
+
+    return out.good();
+}
+
+
+bool Storage::objectMatchesChecksum(int commitId, const string& relPath, const string& expectedChecksum) const {
+    string objPath = repoDir + "/objects/" + to_string(commitId) + "/" + relPath;
+    if (!filesystem::is_regular_file(objPath)) return false;
+
+    ifstream in(objPath, ios::binary);
+    if (!in.is_open()) return false;
+
+    string header;
+    getline(in, header, '\n');
+
+    if (header.rfind("MINIGIT_FULL ", 0) == 0) {
+        return header.substr(13) == expectedChecksum;
+    }
+    if (header.rfind("MINIGIT_DELTA ", 0) == 0) {
+        istringstream hs(header.substr(14));
+        int baseId = -1, depth = 0;
+        string storedChecksum;
+        if (hs >> baseId >> depth) {
+            hs >> storedChecksum;
+            return storedChecksum == expectedChecksum;
+        }
+        return false;
+    }
+
+    // matching with old files without header
+    in.close();
+    return calculateChecksum(objPath) == expectedChecksum;
+}
+
+
+int Storage::findParentWithFile(int commitId, const string& relPath) const {
+    if (commitId <= 0) return -1;
+
+    CommitNode startNode;
+    Queue dummy;
+    if (!loadCommitNode(commitId, startNode, dummy)) return -1;
+
+    // جستجو روی زنجیره والد اصلی، و در صورت Merge بودن روی والد دوم
+    int startParents[2] = { startNode.parentId, startNode.secondParentId };
+    for (int p = 0; p < 2; p++) {
+        int curr = startParents[p];
+        int steps = 0;
+        while (curr > 0 && steps < 4096) {
+            steps++;
+            string candidate = repoDir + "/objects/" + to_string(curr) + "/" + relPath;
+            if (filesystem::is_regular_file(candidate)) {
+                return curr;
+            }
+            CommitNode node;
+            Queue ignored;
+            if (!loadCommitNode(curr, node, ignored)) break;
+            curr = node.parentId;
+        }
+    }
+    return -1;
+}
+
+bool Storage::readObjectContent(int startCommitId, const string& relPath, string& outContent, int& outDepth) const {
+    Stack<int> deltaStack;
+    int currId = startCommitId;
+    outDepth = 0;
+    int steps = 0;
+
+    // مرحله ۱: عقب‌گرد از کامیت هدف تا رسیدن به اولین فایل FULL
+    while (steps < 4096) {
+        steps++;
+
+        string raw;
+        string objPath = repoDir + "/objects/" + to_string(currId) + "/" + relPath;
+        if (!readFileBytes(objPath, raw)) {
+            return false;
+        }
+
+        // جدا کردن خط اول (هدر) از بقیه فایل (بدنه)
+        size_t nl = raw.find('\n');
+        string header = (nl == string::npos) ? raw : raw.substr(0, nl);
+        string body   = (nl == string::npos) ? ""  : raw.substr(nl + 1);
+
+        if (header.rfind("MINIGIT_FULL ", 0) == 0) {
+            outContent = body;        // نسخه کامل پیدا شد!
+            break;
+        }
+        else if (header.rfind("MINIGIT_DELTA ", 0) == 0) {
+            istringstream hs(header.substr(14));
+            int baseId = -1;
+            if (!(hs >> baseId) || baseId <= 0 || baseId == currId) {
+                return false;
+            }
+            deltaStack.push(currId);  // آیدی این دلتا را نگه دار تا بعداً اعمالش کنیم
+            currId = baseId;          // یک پله برو عقب سراغ کامیت پایه
+        }
+        else {
+            // حالت احتیاطی برای فایل‌های قدیمی بدون هدر
+            outContent = raw;
+            break;
+        }
+    }
+
+    if (steps >= 4096) return false;
+
+    // تعداد دلتاهایی که در راه برگشت جمع کردیم، دقیقاً همان عمق زنجیره است
+    outDepth = deltaStack.size();
+
+    // مرحله ۲: جلو رفتن و اعمال دلتاها به ترتیب از قدیمی به جدید
+    while (!deltaStack.isEmpty()) {
+        int deltaId = deltaStack.top();
+        deltaStack.pop();
+
+        string raw;
+        string objPath = repoDir + "/objects/" + to_string(deltaId) + "/" + relPath;
+        if (!readFileBytes(objPath, raw)) {
+            return false;
+        }
+
+        size_t nl = raw.find('\n');
+        if (nl == string::npos) return false;
+
+        string deltaBody = raw.substr(nl + 1);
+        string nextContent;
+        if (!DeltaEngine::applyDelta(outContent, deltaBody, nextContent)) {
+            return false;
+        }
+        outContent = nextContent;
+    }
+
+    return true;
 }

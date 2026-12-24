@@ -43,6 +43,17 @@ class Storage {
     // used for gc
     void markReachableFrom(int startCommitId, bool* reachable, int maxId) const;
 
+
+    static const int MAX_DELTA_CHAIN = 5;
+
+    static bool readFileBytes(const string& filePath, string& outContent);
+    static bool writeFileBytes(const string& filePath, const string& content);
+    bool objectMatchesChecksum(int commitId, const string& relPath, const string& expectedChecksum) const;
+    int findParentWithFile(int commitId, const string& relPath) const;
+    bool readObjectContent(int startCommitId, const string& relPath, string& outContent, int& outDepth) const;
+
+
+
     public:
 
     Storage(const string& repositoryDir = ".minigit");
